@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111827">
+<title>Addome Tracker</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--text:#111827;--muted:#6b7280;--line:#e5e7eb;--accent:#111827;--goal:#9ca3af}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",sans-serif}
+.app{max-width:560px;margin:auto;padding:18px 16px 90px}
+h1{font-size:30px;margin:8px 0 4px}.sub{color:var(--muted);margin-bottom:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin:12px 0;box-shadow:0 1px 2px #00000008}
+.label{font-size:13px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+.inputrow{display:flex;gap:10px;align-items:center;margin-top:10px}
+input{width:100%;font-size:28px;padding:12px;border:1px solid var(--line);border-radius:14px;background:#fafafa}
+button{border:0;border-radius:13px;padding:12px 16px;font-size:16px;font-weight:600;background:var(--accent);color:white}
+button.secondary{background:#eef0f3;color:var(--text)}button.danger{background:#f3f4f6;color:#b91c1c}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stat{background:#f7f7f8;border-radius:14px;padding:12px}.stat b{display:block;font-size:20px;margin-top:3px}.stat span{font-size:12px;color:var(--muted)}
+canvas{width:100%;height:230px;display:block;margin-top:8px}
+.tabs{position:fixed;bottom:0;left:0;right:0;background:#ffffffee;backdrop-filter:blur(12px);border-top:1px solid var(--line);display:flex;justify-content:center;gap:6px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));z-index:3}
+.tabs button{background:transparent;color:var(--muted);padding:9px 14px}.tabs button.active{background:#eef0f3;color:var(--text)}
+.hidden{display:none}.row{display:flex;justify-content:space-between;gap:10px;align-items:center}.small{font-size:13px;color:var(--muted)}
+table{width:100%;border-collapse:collapse;margin-top:8px}td{padding:9px 2px;border-bottom:1px solid var(--line)}td:last-child{text-align:right;font-weight:600}
+hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+.notice{font-size:13px;color:var(--muted);line-height:1.45}
+</style>
+<link rel="manifest" href="manifest.webmanifest"></head>
+<body>
+<div class="app">
+  <section id="home">
+    <h1>Addome</h1><div class="sub" id="today"></div>
+    <div class="card">
+      <div class="label">Misura di oggi · cm</div>
+      <div class="inputrow"><input id="measure" inputmode="decimal" placeholder="81,4"><button onclick="saveToday()">Salva</button></div>
+      <div class="small" id="savedMsg"></div>
+    </div>
+    <div class="card">
+      <div class="label">Ultimi 7 giorni</div>
+      <div class="stats">
+        <div class="stat"><span>Media</span><b id="wavg">—</b></div>
+        <div class="stat"><span>Minimo</span><b id="wmin">—</b></div>
+        <div class="stat"><span>Trend</span><b id="wtrend">—</b></div>
+      </div>
+    </div>
+    <div class="card"><div class="label">Andamento · 30 giorni</div><canvas id="chart"></canvas></div>
+  </section>
+
+  <section id="reports" class="hidden">
+    <h1>Report</h1><div class="sub">Riepilogo automatico delle misurazioni</div>
+    <div class="card"><div class="label">Questa settimana</div><div id="weekReport"></div></div>
+    <div class="card"><div class="label">Questo mese</div><div id="monthReport"></div></div>
+  </section>
+
+  <section id="history" class="hidden">
+    <h1>Storico</h1><div class="sub">Tutte le misurazioni salvate</div>
+    <div class="card"><div class="row"><button class="secondary" onclick="exportCSV()">Esporta CSV</button><button class="danger" onclick="clearAll()">Cancella tutto</button></div><hr><div id="table"></div></div>
+  </section>
+</div>
+
+<nav class="tabs">
+<button id="t-home" class="active" onclick="show('home')">Oggi</button>
+<button id="t-reports" onclick="show('reports')">Report</button>
+<button id="t-history" onclick="show('history')">Storico</button>
+</nav>
+
+<script>
+const KEY="addome_tracker_v1";
+let data=JSON.parse(localStorage.getItem(KEY)||"{}");
+const goal=80;
+
+function iso(d=new Date()){return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10)}
+function fmtDate(s){return new Date(s+"T12:00:00").toLocaleDateString("it-IT",{day:"2-digit",month:"2-digit",year:"numeric"})}
+function num(v){return Number(String(v).replace(",","."))}
+function fmt(v){return v==null?"—":v.toFixed(1).replace(".",",")+" cm"}
+function daysBack(n){let a=[];for(let i=0;i<n;i++){let d=new Date();d.setDate(d.getDate()-i);a.push(iso(d))}return a}
+function vals(days){return days.map(d=>data[d]).filter(v=>typeof v==="number")}
+function avg(a){return a.length?a.reduce((x,y)=>x+y,0)/a.length:null}
+function trend(days){
+ let a=days.map(d=>data[d]).filter(v=>typeof v==="number");
+ if(a.length<2)return "—";
+ return (a[0]-a[a.length-1]).toFixed(1).replace(".",",")+" cm";
+}
+function saveToday(){
+ let v=num(document.getElementById("measure").value);
+ if(!isFinite(v)||v<40||v>150){alert("Inserisci una misura valida in cm.");return}
+ let k=iso();data[k]=v;localStorage.setItem(KEY,JSON.stringify(data));
+ document.getElementById("savedMsg").textContent="Salvato: "+fmt(v)+" · "+fmtDate(k);
+ render();
+}
+function render(){
+ let k=iso(); document.getElementById("today").textContent=new Date().toLocaleDateString("it-IT",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+ if(data[k]!=null){document.getElementById("measure").value=String(data[k]).replace(".",",");document.getElementById("savedMsg").textContent="Misurazione odierna: "+fmt(data[k])}
+ let ds=daysBack(7), a=vals(ds);
+ document.getElementById("wavg").textContent=fmt(avg(a));
+ document.getElementById("wmin").textContent=fmt(a.length?Math.min(...a):null);
+ document.getElementById("wtrend").textContent=trend(ds);
+ document.getElementById("wtrend").style.fontSize="17px";
+ draw();
+ renderReports();renderTable();
+}
+function draw(){
+ let c=document.getElementById("chart"),ctx=c.getContext("2d"),w=c.clientWidth,h=230,dpr=devicePixelRatio||1;
+ c.width=w*dpr;c.height=h*dpr;ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);
+ let ds=daysBack(30).reverse(), points=ds.map((d,i)=>({i,v:data[d]})).filter(x=>x.v!=null);
+ if(!points.length){ctx.fillStyle="#6b7280";ctx.font="14px system-ui";ctx.fillText("Nessuna misurazione ancora",12,35);return}
+ let all=points.map(p=>p.v).concat([goal]), min=Math.min(...all)-.5,max=Math.max(...all)+.5;
+ let X=i=>12+(w-24)*(i/(ds.length-1)), Y=v=>18+(h-42)*(1-(v-min)/(max-min));
+ ctx.strokeStyle="#d1d5db";ctx.setLineDash([5,5]);ctx.beginPath();ctx.moveTo(12,Y(goal));ctx.lineTo(w-12,Y(goal));ctx.stroke();ctx.setLineDash([]);
+ ctx.fillStyle="#6b7280";ctx.font="12px system-ui";ctx.fillText("80 cm",w-52,Y(goal)-6);
+ ctx.strokeStyle="#111827";ctx.lineWidth=2;ctx.beginPath();
+ points.forEach((p,j)=>{j?ctx.lineTo(X(p.i),Y(p.v)):ctx.moveTo(X(p.i),Y(p.v))});ctx.stroke();
+ ctx.fillStyle="#111827";points.forEach(p=>{ctx.beginPath();ctx.arc(X(p.i),Y(p.v),3,0,Math.PI*2);ctx.fill()});
+}
+function renderReports(){
+ let now=new Date(), monday=new Date(now);monday.setDate(now.getDate()-((now.getDay()+6)%7));
+ let wd=[];for(let i=0;i<7;i++){let d=new Date(monday);d.setDate(monday.getDate()+i);if(d<=now)wd.push(iso(d))}
+ let a=vals(wd), first=a.length?a[a.length-1]:null,last=a.length?a[0]:null;
+ document.getElementById("weekReport").innerHTML=a.length?
+ `<div class="stats"><div class="stat"><span>Media</span><b>${fmt(avg(a))}</b></div><div class="stat"><span>Minimo</span><b>${fmt(Math.min(...a))}</b></div><div class="stat"><span>Variazione</span><b>${first!=null&&last!=null?((last-first).toFixed(1).replace(".",","))+" cm":"—"}</b></div></div>
+ <p class="notice">${a.length} misurazioni. ${avg(a)<=goal?"Media sotto l'obiettivo di 80 cm.":"Media sopra l'obiettivo di 80 cm."}</p>`:"<p class='notice'>Nessuna misurazione questa settimana.</p>";
+ let y=now.getFullYear(),m=now.getMonth(), md=[];for(let d=1;d<=now.getDate();d++)md.push(iso(new Date(y,m,d)));
+ let ma=vals(md);
+ document.getElementById("monthReport").innerHTML=ma.length?
+ `<div class="stats"><div class="stat"><span>Media</span><b>${fmt(avg(ma))}</b></div><div class="stat"><span>Minimo</span><b>${fmt(Math.min(...ma))}</b></div><div class="stat"><span>Massimo</span><b>${fmt(Math.max(...ma))}</b></div></div>
+ <p class="notice">${ma.length} misurazioni nel mese.</p>`:"<p class='notice'>Nessuna misurazione questo mese.</p>";
+}
+function renderTable(){
+ let ks=Object.keys(data).sort().reverse();
+ document.getElementById("table").innerHTML=ks.length?`<table>${ks.map(k=>`<tr><td>${fmtDate(k)}</td><td>${fmt(data[k])}</td></tr>`).join("")}</table>`:"<p class='notice'>Nessuna misurazione salvata.</p>";
+}
+function show(id){
+ ["home","reports","history"].forEach(x=>document.getElementById(x).classList.toggle("hidden",x!==id));
+ ["home","reports","history"].forEach(x=>document.getElementById("t-"+x).classList.toggle("active",x===id));
+ if(id==="home")setTimeout(draw,30);
+}
+function exportCSV(){
+ let rows=[["Data","Addome_cm"],...Object.keys(data).sort().map(k=>[k,String(data[k]).replace(".",",")])];
+ let blob=new Blob(["\ufeff"+rows.map(r=>r.join(";")).join("\n")],{type:"text/csv;charset=utf-8"});
+ let a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="addome.csv";a.click();URL.revokeObjectURL(a.href);
+}
+function clearAll(){if(confirm("Cancellare tutte le misurazioni?")){data={};localStorage.removeItem(KEY);render()}}
+window.addEventListener("resize",draw);render();
+</script>
+<script>if("serviceWorker" in navigator){navigator.serviceWorker.register("./sw.js");}</script></body></html>
